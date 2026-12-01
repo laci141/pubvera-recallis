@@ -31,8 +31,13 @@ RUN CGO_ENABLED=0 go install -trimpath \
 FROM golang:1.26-alpine AS web-builder
 WORKDIR /src
 
-COPY go.mod ./
-COPY main.go run.go semaphore.go csp.go csp_report.go index.html ./
+# go.sum pins the hash of every module the server imports (the MCP SDK and its
+# dependencies, see mcp.go). Downloading them in their own layer means a change
+# to a .go file does not download them again; go mod download checks every
+# module against go.sum, so a tampered module fails the build.
+COPY go.mod go.sum ./
+RUN go mod download
+COPY main.go run.go semaphore.go csp.go csp_report.go mcp.go index.html ./
 
 # The CalVer version from the release workflow; "dev" for any other build.
 ARG APP_VERSION=dev

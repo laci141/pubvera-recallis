@@ -96,6 +96,8 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("/version", handleVersion)
 	mux.HandleFunc("/readyz", handleReadyz)
 	mux.HandleFunc("/csp-report", handleCSPReport)
+	// MCP tools for Claude (mcp.go): the same CLI searches, read-only.
+	mux.Handle("/mcp", newMCPHandler())
 	mux.HandleFunc("/", handleRoot)
 	return mux
 }
@@ -518,30 +520,50 @@ func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-// validateTextArg trims a free-text field in place and rejects it when empty or
-// when it starts with '-'. The value is passed to the CLI as a positional
-// argument, and the CLI's flag parser treats it as one only because it does not
-// start with a dash: "--help" or "-json" would otherwise be read as a flag,
-// still spawn a process, hold a CLI slot, and come back as a 502.
+// textArg trims a free-text field and rejects it when empty or when it starts
+// with '-'. The value is passed to the CLI as a positional argument, and the
+// CLI's flag parser treats it as one only because it does not start with a
+// dash: "--help" or "-json" would otherwise be read as a flag, still spawn a
+// process, hold a CLI slot, and come back as a 502. Pure, so the /api handlers
+// and the MCP tools (mcp.go) share one rule and one message.
+func textArg(name, v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", errors.New("missing " + name)
+	}
+	if strings.HasPrefix(v, "-") {
+		return "", errors.New(name + " must not start with '-'")
+	}
+	return v, nil
+}
+
+// validateTextArg applies textArg to a field in place and answers 400 with its
+// message.
 func validateTextArg(w http.ResponseWriter, name string, v *string) bool {
-	*v = strings.TrimSpace(*v)
-	if *v == "" {
-		http.Error(w, "missing "+name, http.StatusBadRequest)
+	t, err := textArg(name, *v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return false
 	}
-	if strings.HasPrefix(*v, "-") {
-		http.Error(w, name+" must not start with '-'", http.StatusBadRequest)
-		return false
-	}
+	*v = t
 	return true
 }
 
-// checkCeiling rejects a numeric field above its ceiling with a 400 naming the
-// field. It runs before defaults are applied; 0 and negatives pass through to
-// the default so an empty slider (JSON null → 0) keeps working.
-func checkCeiling(w http.ResponseWriter, name string, v, max int) bool {
+// ceilingErr reports a numeric field above its ceiling, naming the field. 0 and
+// negatives pass: the /api handlers turn them into the default so an empty
+// slider (JSON null → 0) keeps working. Pure, shared with mcp.go.
+func ceilingErr(name string, v, max int) error {
 	if v > max {
-		http.Error(w, fmt.Sprintf("%s must be at most %d", name, max), http.StatusBadRequest)
+		return fmt.Errorf("%s must be at most %d", name, max)
+	}
+	return nil
+}
+
+// checkCeiling rejects a numeric field above its ceiling with a 400 naming the
+// field. It runs before defaults are applied.
+func checkCeiling(w http.ResponseWriter, name string, v, max int) bool {
+	if err := ceilingErr(name, v, max); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return false
 	}
 	return true
@@ -580,6 +602,16 @@ func cliClassArg(class string) (string, bool) {
 	}
 }
 
+// classArg is cliClassArg with the error message the /api handler and the MCP
+// tool both send.
+func classArg(class string) (string, error) {
+	c, ok := cliClassArg(class)
+	if !ok {
+		return "", errors.New("class must be one of I, II, III")
+	}
+	return c, nil
+}
+
 // checkCLIArgs builds the CLI argv for a drug search. --limit is always sent:
 // the CLI default (25) silently cut results, e.g. 25 of 68 Ibuprofen recalls.
 func checkCLIArgs(drug, class string, limit int) []string {
@@ -606,9 +638,9 @@ func handleCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	class, ok := cliClassArg(req.Class)
-	if !ok {
-		http.Error(w, "class must be one of I, II, III", http.StatusBadRequest)
+	class, err := classArg(req.Class)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if !checkCeiling(w, "limit", req.Limit, maxCheckLimit) {
@@ -651,7 +683,7 @@ func handleFirm(w http.ResponseWriter, r *http.Request) {
 		req.Limit = 15
 	}
 
-	args := []string{"firm", req.Firm, "--limit", fmt.Sprintf("%d", req.Limit), "--json"}
+	args := firmCLIArgs(req.Firm, req.Limit)
 
 	out, err := runCLI(r.Context(), args...)
 	if err != nil {
@@ -660,6 +692,12 @@ func handleFirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRaw(w, out)
+}
+
+// firmCLIArgs builds the CLI argv for a firm search. The caller has applied
+// its default limit.
+func firmCLIArgs(firm string, limit int) []string {
+	return []string{"firm", firm, "--limit", fmt.Sprintf("%d", limit), "--json"}
 }
 
 // POST /api/recent
@@ -681,13 +719,13 @@ func handleRecent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Days <= 0 {
-		req.Days = 30
+		req.Days = defaultRecentDays
 	}
 	if req.Limit <= 0 {
 		req.Limit = 15
 	}
 
-	args := []string{"recent", "--days", fmt.Sprintf("%d", req.Days), "--limit", fmt.Sprintf("%d", req.Limit), "--json"}
+	args := recentCLIArgs(req.Days, req.Limit)
 
 	out, err := runCLI(r.Context(), args...)
 	if err != nil {
@@ -696,6 +734,21 @@ func handleRecent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRaw(w, out)
+}
+
+// defaultRecentDays is the window when the request names none, on /api/recent
+// and in the recent_recalls MCP tool.
+const defaultRecentDays = 30
+
+// recentCLIArgs builds the CLI argv for the recent-recalls list. The caller has
+// applied its defaults.
+func recentCLIArgs(days, limit int) []string {
+	return []string{"recent", "--days", fmt.Sprintf("%d", days), "--limit", fmt.Sprintf("%d", limit), "--json"}
+}
+
+// referenceCLIArgs builds the CLI argv for one recall number.
+func referenceCLIArgs(recallNumber string) []string {
+	return []string{"reference", recallNumber, "--json"}
 }
 
 // POST /api/reference
@@ -716,7 +769,7 @@ func handleReference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	args := []string{"reference", req.RecallNumber, "--json"}
+	args := referenceCLIArgs(req.RecallNumber)
 
 	out, err := runCLI(r.Context(), args...)
 	if err != nil {
