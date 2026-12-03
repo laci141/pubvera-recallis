@@ -1,13 +1,17 @@
-// Runtime apk upgrade-by-name test (zlib CVE-2026-4738, OpenSSL 3.5.9-r1 CVEs).
+// Runtime apk upgrade-by-name test (zlib CVE-2026-4738, OpenSSL 3.5.9-r1 CVEs,
+// busybox CVE-2026-140044 fixed in 1.37.0-r32).
 //
 // Run: node tools/dockerfile_apk_upgrade_test.js [path/to/Dockerfile]
 //
 // Grype --only-fixed flagged libcrypto3/libssl3 3.5.9-r0 (fixed in 3.5.9-r1)
-// and zlib in the runtime image. Packages are upgraded by name, never with a
+// and zlib in the runtime image; grype 0.122.1 (2026-12-02, pubvera-bibliovera)
+// flagged busybox CVE-2026-140044 (fixed in 1.37.0-r32), so busybox,
+// busybox-binsh and ssl_client are upgraded too. Packages are upgraded by name, never with a
 // bare apk upgrade. This static check reads the Dockerfile (comment lines
 // skipped) and asserts:
 //   (a) exactly one line contains "apk upgrade";
-//   (b) that line contains --no-cache, zlib, libcrypto3 and libssl3;
+//   (b) that line contains --no-cache, zlib, libcrypto3, libssl3, busybox,
+//       busybox-binsh and ssl_client (whole words);
 //   (c) no line ends in "apk upgrade" (bare upgrade, no package names);
 //   (d) no "apk upgrade" appears without --no-cache.
 "use strict";
@@ -34,7 +38,7 @@ check("(a) exactly one line contains apk upgrade (found " + upg.length + ")", up
 
 const line = upg[0] || "";
 const words = line.split(" ").filter((w) => w !== "");
-for (const tok of ["--no-cache", "zlib", "libcrypto3", "libssl3"]) {
+for (const tok of ["--no-cache", "zlib", "libcrypto3", "libssl3", "busybox", "busybox-binsh", "ssl_client"]) {
   check("(b) apk upgrade line contains " + tok, words.includes(tok));
 }
 
