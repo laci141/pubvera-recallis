@@ -40,6 +40,69 @@ Other routes:
 | `/healthz` | Liveness: the server process answers |
 | `/readyz` | Readiness: `200 ready` when the CLI binary exists, is a regular file and is executable; otherwise `503` |
 | `/` | Serves `index.html` and `/config.json` |
+| `/mcp` | MCP endpoint for Claude (see below) |
+
+## MCP endpoint (Claude)
+
+`https://recallis.pubvera.com/mcp` offers the recall searches as MCP tools, so
+Claude (web, desktop and the mobile apps) can call them as a custom connector.
+The code is in `mcp.go`; the protocol is handled by the official Go SDK,
+`github.com/modelcontextprotocol/go-sdk`.
+
+| Tool | Same CLI command as | Input |
+| --- | --- | --- |
+| `check_drug_recalls` | `/api/check` | `drug` (required), `class` `I`/`II`/`III`, `limit` |
+| `search_firm_recalls` | `/api/firm` | `firm` (required), `limit` |
+| `recent_recalls` | `/api/recent` | `days` 1–365 (default 30), `limit` |
+| `get_recall` | `/api/reference` | `recall_number` (required) |
+
+All four are read-only (`readOnlyHint: true`, `destructiveHint: false`). They
+validate input with the same functions as the `/api` handlers (`textArg`,
+`classArg`, `ceilingErr`), and an invalid request comes back as a tool error
+(`isError: true`) before any CLI process starts. The tools use the server's
+openFDA key (`OPENFDA_API_KEY`) like the page does; the client never sees it.
+
+Limits, different from the page:
+
+- `limit` is 1 to 100, default **100**; anything else is a tool error. The
+  three list tools send `--select` with 11 record fields, so 100 rows stay
+  small (largest measured: firm Pfizer, 66,013 bytes). `get_recall` returns
+  the whole record.
+- One tool result is at most **80,000 bytes** (`mcpResultBudget`). Rows over
+  it are removed from the end, never cut in half.
+- **No paging.** The CLI has no offset, so rows past the limit cannot be
+  reached; the answer is a narrower search (class, fewer days, a more specific
+  name).
+- MCP calls take one of **2** MCP slots (`mcpCLISlots`) before one of the
+  shared CLI slots, so the web page always keeps at least two for itself.
+- Request body 64 KiB (`413` above it); a POST a browser marks as cross-site is
+  refused with `403`. Transport: Streamable HTTP, stateless (`GET` answers
+  `405`), plain JSON responses.
+
+Every result is one compact JSON text whose first key is `notice`, followed by
+`status`, `total` (all matches), `returned`, `cli_returned`, `requested`,
+`truncated`, `last_updated` and `results`. The notice starts with one marker:
+
+| `status` | Notice starts with | Meaning |
+| --- | --- | --- |
+| `cut` | `⚠️ RESULTS CUT — LIST INCOMPLETE ⚠️` | Rows were removed to fit 80,000 bytes; Claude is told to say so at the top of its answer |
+| `partial` | `ℹ️ PARTIAL LIST` | More recalls match than the limit returned; they cannot be paged to |
+| `complete` | `✅ COMPLETE` | Every matching recall is in the result |
+| `none` | `ℹ️ NO RECORDS` | openFDA has no matching record (not an error) |
+
+Every notice ends with: "openFDA enforcement data, not medical advice. No
+matching record does not mean a drug is safe."
+
+### Access control
+
+`/mcp` has no sign-in: Claude connects from Anthropic's servers, not from the
+user's browser, so the page's Supabase session cannot reach it. **Caddy must
+admit `/mcp` only from Anthropic's published egress range, `160.79.104.0/21`**,
+read from the client IP Cloudflare reports and trusted only from Cloudflare's
+own ranges (`trusted_proxies`), the same gate as pubvera-grantvera. `/mcp` must
+not sit behind the `forward_auth` that protects `/api/*`. Remaining exposure,
+accepted on purpose: anyone using Claude who knows the URL can call the tools;
+they only read public openFDA data.
 
 ## Configuration
 

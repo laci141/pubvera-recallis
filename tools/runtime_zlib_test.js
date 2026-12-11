@@ -49,7 +49,7 @@ check("(d) no apk upgrade without a package name (found " + bareUpgrade.length +
 // sha256 of the LF-normalised text before the last FROM, measured on 83da989.
 const buildStages = lines.slice(0, lastFrom).join("\n") + "\n";
 const hash = crypto.createHash("sha256").update(buildStages).digest("hex");
-check("(e) build stages unchanged (sha256 " + hash.slice(0, 12) + ")", hash === "f78ddd273a6931d0a037dcbda3d0861066981d02873c915134ea78a2ed87e4ab");
+check("(e) build stages unchanged (sha256 " + hash.slice(0, 12) + ")", hash === "f3f49700570e9808b7d32388a0ace2626d34d045ab712539431d063551ae748f");
 
 if (failed) {
   console.error(failed + " check(s) failed");

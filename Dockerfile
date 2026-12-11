@@ -31,8 +31,13 @@ RUN CGO_ENABLED=0 go install -trimpath \
 FROM golang:1.26-alpine AS web-builder
 WORKDIR /src
 
-COPY go.mod ./
-COPY main.go run.go semaphore.go csp.go csp_report.go index.html ./
+# go.sum pins the hash of every module the server imports (the MCP SDK and its
+# dependencies, see mcp.go). Downloading them in their own layer means a change
+# to a .go file does not download them again; go mod download checks every
+# module against go.sum, so a tampered module fails the build.
+COPY go.mod go.sum ./
+RUN go mod download
+COPY main.go run.go semaphore.go csp.go csp_report.go mcp.go index.html ./
 
 # The CalVer version from the release workflow; "dev" for any other build.
 ARG APP_VERSION=dev
@@ -52,7 +57,10 @@ WORKDIR /app
 # --only-fixed); a bare apk upgrade would pull in every package.
 # libcrypto3 and libssl3 are upgraded by name for the OpenSSL CVEs fixed in
 # 3.5.9-r1 (Grype --only-fixed, 2026-11-25), still never a bare apk upgrade.
-RUN apk add --no-cache ca-certificates wget && apk upgrade --no-cache zlib libcrypto3 libssl3 && adduser -D -u 10001 app
+# busybox, busybox-binsh and ssl_client are upgraded by name for busybox
+# CVE-2026-140044 (fixed in 1.37.0-r32), measured with grype 0.122.1 on
+# 2026-12-02 for pubvera-bibliovera; still never a bare apk upgrade.
+RUN apk add --no-cache ca-certificates wget && apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client && adduser -D -u 10001 app
 
 COPY --from=web-builder /out/server ./server
 COPY --from=web-builder /out/index.html ./index.html
