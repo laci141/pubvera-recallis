@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // cliRunTimeout is the upper bound on a child process run. There was NO limit
@@ -485,6 +486,13 @@ func writeRaw(w http.ResponseWriter, b []byte) {
 // JSON decoder. Same value and helper as pubvera-grantvera.
 const maxBodyBytes = 64 << 10
 
+// maxTextRunes is the longest any free-text field may be, counted in
+// characters (runes) after trimming. index.html shows the same number in its
+// "N / 500" counters (TEXT_MAX) and sets maxlength="500" on the three boxes.
+// textArg is the one place both the /api handlers and the MCP tools pass
+// through, so the cap holds for both.
+const maxTextRunes = 500
+
 // Ceilings for the numeric fields. The values come from the frontend slider
 // maxima in index.html (firmLimit 200, recentDays 365, recentLimit 200): nothing
 // the page can send exceeds them, so a larger value is rejected, never clamped.
@@ -533,6 +541,9 @@ func textArg(name, v string) (string, error) {
 	}
 	if strings.HasPrefix(v, "-") {
 		return "", errors.New(name + " must not start with '-'")
+	}
+	if utf8.RuneCountInString(v) > maxTextRunes {
+		return "", fmt.Errorf("%s is too long (max %d characters)", name, maxTextRunes)
 	}
 	return v, nil
 }

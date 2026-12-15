@@ -305,6 +305,11 @@
       font-size: 1rem;
     }
     .form-group input::placeholder { color: #707070; }
+    /* Live "N / 500" counter under each free-text box: grey below 450, amber
+       from 450, red above 500. Doubled class so it wins over .form-group rules. */
+    .text-counter.text-counter { font-size: 0.78rem; color: #a0a0a0; text-align: right; margin-top: 4px; }
+    .text-counter.is-warn { color: #fbbf24; }
+    .text-counter.is-over { color: #ff8080; }
     .form-group input:focus, .form-group select:focus {
       outline: none;
       background: rgba(255, 255, 255, 0.12);
@@ -744,7 +749,8 @@
       <h2 id="checkTitle">Check Drug</h2>
       <div class="form-group">
         <label for="checkDrug">Drug Name</label>
-        <input type="text" id="checkDrug" placeholder="e.g., aspirin, ibuprofen" />
+        <input type="text" id="checkDrug" maxlength="500" placeholder="e.g., aspirin, ibuprofen" />
+        <div class="text-counter" data-for="checkDrug" aria-live="polite"></div>
       </div>
       <div class="form-group">
         <label for="checkClass">Filter by Class (optional)</label>
@@ -765,7 +771,8 @@
       <h2 id="firmTitle">Recalls by Firm</h2>
       <div class="form-group">
         <label for="firmName">Manufacturer/Firm Name</label>
-        <input type="text" id="firmName" placeholder="e.g., Pfizer, Johnson & Johnson" />
+        <input type="text" id="firmName" maxlength="500" placeholder="e.g., Pfizer, Johnson & Johnson" />
+        <div class="text-counter" data-for="firmName" aria-live="polite"></div>
       </div>
       <div class="form-group">
         <div class="slider-label">
@@ -806,7 +813,8 @@
       <h2 id="referenceTitle">By Recall Number</h2>
       <div class="form-group">
         <label for="recallNumber">Recall Number (e.g., D-0617-2026)</label>
-        <input type="text" id="recallNumber" placeholder="FDA recall number" class="recall-number-input" />
+        <input type="text" id="recallNumber" maxlength="500" placeholder="FDA recall number" class="recall-number-input" />
+        <div class="text-counter" data-for="recallNumber" aria-live="polite"></div>
       </div>
       <button class="modal-btn" data-action="submit-reference">Lookup</button>
       <div id="referenceResult"></div>
@@ -930,6 +938,26 @@
         if (fn) { e.preventDefault(); fn(); }
       }
     });
+    // Live "N / 500" counter under each free-text box. The server refuses any
+    // field over TEXT_MAX characters (main.go maxTextRunes); [...v] counts
+    // characters like the server does, not UTF-16 units. A value set from code
+    // (prefillCheck, prefillFirm) fires no input event, so those call
+    // updateTextCounters() themselves.
+    const TEXT_MAX = 500, TEXT_WARN = 450;
+    function updateTextCounters() {
+      document.querySelectorAll('.text-counter').forEach((c) => {
+        const el = document.getElementById(c.dataset.for);
+        if (!el) return;
+        const n = [...el.value].length;
+        c.textContent = n + ' / ' + TEXT_MAX;
+        c.classList.toggle('is-warn', n >= TEXT_WARN);
+        c.classList.toggle('is-over', n > TEXT_MAX);
+      });
+    }
+    document.body.addEventListener('input', (e) => {
+      if (e.target && e.target.id && ['checkDrug', 'firmName', 'recallNumber'].includes(e.target.id)) updateTextCounters();
+    });
+    updateTextCounters();
     function updateLabel(labelId, value) {
       document.getElementById(labelId).textContent = value;
     }
@@ -2041,10 +2069,12 @@
     }
     function prefillCheck(drug) {
       document.getElementById('checkDrug').value = drug;
+      updateTextCounters();
       openModal('checkModal');
     }
     function prefillFirm(firm) {
       document.getElementById('firmName').value = firm;
+      updateTextCounters();
       openModal('firmModal');
     }
     // --- delegated actions (no inline on*= handlers, so a CSP can block them) --
