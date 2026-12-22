@@ -33,7 +33,7 @@ if (lastFrom < 0) {
   process.exit(1);
 }
 
-check("(a) final stage is alpine:3.24 (found: " + lines[lastFrom] + ")", /^FROM alpine:3\.24\s*$/.test(lines[lastFrom]));
+check("(a) final stage is alpine:3.24 (found: " + lines[lastFrom] + ")", /^FROM alpine:3\.24( AS runtime)?\s*$/.test(lines[lastFrom]));
 
 // Join backslash continuations so a multi-line RUN is one instruction.
 const finalStage = lines.slice(lastFrom).join("\n").replace(/\\\n/g, " ").split("\n");
