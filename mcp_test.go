@@ -602,15 +602,40 @@ func TestMCPToolDescriptions(t *testing.T) {
 		var want []string
 		switch tool.Name {
 		case "check_drug_recalls":
-			want = []string{"product description", "does NOT contain", "before the limit", "default 100", "max 100", "total", "cannot page", "notice", "⚠️ RESULTS CUT", "ℹ️ PARTIAL LIST", "must be told"}
+			want = []string{"product description", "does NOT contain", "before the limit", "default 100", "max 100", "total", "cannot page", "notice", "⚠️ RESULTS CUT", "ℹ️ PARTIAL LIST", "incomplete"}
 		case "search_firm_recalls", "recent_recalls":
-			want = []string{"default 100", "max 100", "total", "cannot page", "notice", "⚠️ RESULTS CUT", "ℹ️ PARTIAL LIST", "must be told"}
+			want = []string{"default 100", "max 100", "total", "cannot page", "notice", "⚠️ RESULTS CUT", "ℹ️ PARTIAL LIST", "incomplete"}
 		case "get_recall":
 			want = []string{"notice"}
 		}
 		for _, w := range want {
 			if !strings.Contains(tool.Description, w) {
 				t.Errorf("%s description does not contain %q: %q", tool.Name, w, tool.Description)
+			}
+		}
+	}
+}
+
+// The directory refuses texts that tell Claude how to behave: instructions,
+// descriptions, notices and errors state facts only.
+func TestMCPTextsStateFactsOnly(t *testing.T) {
+	texts := []string{mcpInstructions, mcpCheckDescription, mcpFirmDescription, mcpRecentDescription,
+		mcpRecallDescription, mcpAlwaysSentence, errMCPBusy.Error(), errMCPCLIFailed.Error(), errMCPUnexpected.Error()}
+	for _, env := range []mcpEnvelope{
+		{Total: 150, Returned: 90, CLIReturned: 100, Requested: 100, Truncated: true},
+		{Total: 69, Returned: 30, CLIReturned: 30, Requested: 100},
+		{Total: 12, Returned: 12, CLIReturned: 12, Requested: 100},
+		{},
+	} {
+		_, notice := mcpNotice(env)
+		texts = append(texts, notice)
+	}
+	banned := []string{"tell the user", "must be told", "follow it", "read the", "read it", "read product",
+		"ask again", "narrow the", "try again", "do not "}
+	for _, text := range texts {
+		for _, b := range banned {
+			if strings.Contains(strings.ToLower(text), b) {
+				t.Errorf("text tells the model what to do (%q): %q", b, text)
 			}
 		}
 	}

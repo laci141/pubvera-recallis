@@ -74,26 +74,26 @@ const mcpAlwaysSentence = "openFDA enforcement data, not medical advice. No matc
 
 // mcpInstructions is sent to the client at initialize.
 const mcpInstructions = "Recallis searches FDA drug recall (enforcement) records in openFDA. " +
-	"Every tool result starts with a notice field: read it first and follow it. " +
-	"\"⚠️ RESULTS CUT\" or \"ℹ️ PARTIAL LIST\" means the list is incomplete and the user must be told. " +
+	"Every tool result starts with a notice field that states what the result does and does not show. " +
+	"\"⚠️ RESULTS CUT\" or \"ℹ️ PARTIAL LIST\" means the list is incomplete. " +
 	"No matching record does not mean a drug is safe; this is not medical advice."
 
 // mcpListRules is the part every list tool description shares.
 const mcpListRules = "limit: default 100, max 100. " +
 	"total counts all matching recalls, not only the rows returned. " +
-	"This endpoint cannot page: rows beyond the limit cannot be fetched; narrow the search instead. " +
-	"Read the \"notice\" field first: \"⚠️ RESULTS CUT\" or \"ℹ️ PARTIAL LIST\" means the list is incomplete and the user must be told."
+	"This endpoint cannot page: rows beyond the limit cannot be fetched. " +
+	"The \"notice\" field comes first: \"⚠️ RESULTS CUT\" or \"ℹ️ PARTIAL LIST\" means the list is incomplete."
 
 const (
 	mcpCheckDescription = "Search FDA drug recall (enforcement) records in openFDA by drug name. " +
 		"The search matches text in the product description, so a row can mention the drug only to say a product does NOT contain it; " +
-		"read product_description before counting a row as a recall of that drug. " +
+		"a row is not necessarily a recall of that drug; product_description shows which it is. " +
 		"Optional class filter I, II or III; openFDA applies it before the limit. " + mcpListRules
 	mcpFirmDescription   = "Search FDA drug recall (enforcement) records in openFDA by the name of the recalling firm. " + mcpListRules
 	mcpRecentDescription = "List recent FDA drug recall (enforcement) records in openFDA, within a window of days (1 to 365, default 30). " +
 		mcpListRules
 	mcpRecallDescription = "Get the full openFDA enforcement record for one recall number, as given in recall_number by the other tools. " +
-		"Read the \"notice\" field first; status none means openFDA has no record with that number."
+		"The \"notice\" field comes first; status none means openFDA has no record with that number."
 )
 
 // Tool inputs. The jsonschema tags become the field descriptions Claude
@@ -254,7 +254,7 @@ func mcpRecall(ctx context.Context, _ *mcp.CallToolRequest, in mcpRecallInput) (
 // for the log.
 var (
 	errMCPBusy       = errors.New("server busy, retry shortly")
-	errMCPCLIFailed  = errors.New("recall search failed, try again later")
+	errMCPCLIFailed  = errors.New("recall search failed; a later call may succeed")
 	errMCPUnexpected = errors.New("unexpected CLI output")
 )
 
@@ -394,15 +394,15 @@ func mcpNotice(env mcpEnvelope) (status, notice string) {
 			" matching recalls are shown. The search returned " + strconv.Itoa(r) + " rows (" + strconv.Itoa(l) +
 			" were requested), but that was larger than the " + strconv.Itoa(mcpResultBudget) +
 			"-byte size limit, so the last " + strconv.Itoa(r-k) + " rows were removed. " +
-			"Tell the user clearly, at the top of your answer, that this list is incomplete and that " +
+			"This list is incomplete: " +
 			strconv.Itoa(t-k) + " matching recalls are missing. " +
-			"To see others, ask again with a smaller limit or a narrower search (class, fewer days, a more specific name)."
+			"A narrower search (class, fewer days, a more specific name) returns a smaller set."
 	case t > k:
 		status = "partial"
 		notice = "ℹ️ PARTIAL LIST — " + strconv.Itoa(k) + " of " + strconv.Itoa(t) + " matching recalls shown (limit " +
 			strconv.Itoa(l) + "). This tool cannot page, so the other " + strconv.Itoa(t-k) +
 			" recalls cannot be reached with this search. " +
-			"Tell the user that more recalls exist; narrow the search (class, fewer days, a more specific name) to see different ones."
+			"More recalls exist. A narrower search (class, fewer days, a more specific name) returns a different set."
 	case t > 0:
 		status = "complete"
 		notice = "✅ COMPLETE — all " + strconv.Itoa(t) + " matching recalls are shown."
